@@ -122,82 +122,53 @@ const getMyProgressSummary = async (req, res) => {
             });
         }
 
-        const userId = new mongoose.Types.ObjectId(
-            req.user.id
-        );
+        const userId = new mongoose.Types.ObjectId(req.user.id);
 
-        const [summary] = await Progress.aggregate([
-            {
-                $match: {
-                    user: userId
-                }
-            },
-            {
-                $group: {
-                    _id: null,
-
-                    totalRecords: {
-                        $sum: 1
-                    },
-
-                    completedLessons: {
-                        $sum: {
-                            $cond: ["$completed", 1, 0]
-                        }
-                    },
-
-                    totalExercisesAttempted: {
-                        $sum: "$exercisesAttempted"
-                    },
-
-                    totalExercisesCompleted: {
-                        $sum: "$exercisesCompleted"
-                    },
-
-                    averageScore: {
-                        $avg: "$score"
-                    }
-                }
-            }
+        const [records, totalLessons] = await Promise.all([
+            Progress.find({ user: userId }).lean(),
+            Lesson.countDocuments()
         ]);
 
-        const totalRecords = summary?.totalRecords || 0;
-        const completedLessons = summary?.completedLessons || 0;
+        const completedLessonIds = new Set(
+            records
+                .filter((record) => record.completed && record.lesson)
+                .map((record) => record.lesson.toString())
+        );
 
-        const averageScore = summary
-            ? Number(summary.averageScore.toFixed(2))
+        const totalRecords = records.length;
+        const completedLessons = completedLessonIds.size;
+        const totalExercisesAttempted = records.reduce(
+            (total, record) => total + (record.exercisesAttempted || 0), 0
+        );
+        const totalExercisesCompleted = records.reduce(
+            (total, record) => total + (record.exercisesCompleted || 0), 0
+        );
+        const averageScore = totalRecords > 0
+            ? Number((records.reduce((total, record) => total + (record.score || 0), 0) / totalRecords).toFixed(2))
             : 0;
-
-        const completionRate = totalRecords > 0
-            ? Number(
-                ((completedLessons / totalRecords) * 100).toFixed(2)
-            )
+        const completionRate = totalLessons > 0
+            ? Number(((completedLessons / totalLessons) * 100).toFixed(2))
             : 0;
 
         return res.status(200).json({
             message: "Progress summary retrieved successfully",
-
             summary: {
                 totalRecords,
+                totalLessons,
                 completedLessons,
                 completionRate,
-                totalExercisesAttempted:
-                    summary?.totalExercisesAttempted || 0,
-                totalExercisesCompleted:
-                    summary?.totalExercisesCompleted || 0,
+                totalExercisesAttempted,
+                totalExercisesCompleted,
                 averageScore
             }
         });
-
     } catch (error) {
         console.error("Progress summary error:", error);
-
         return res.status(500).json({
             message: "Failed to retrieve progress summary"
         });
     }
 };
-
 
 module.exports = {
     createProgress,

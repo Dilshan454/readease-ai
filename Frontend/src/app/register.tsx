@@ -10,8 +10,9 @@ import {
 import { useRouter } from "expo-router";
 import { useLanguage } from "@/context/LanguageContext";
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL;
-const REGISTER_API_URL = `${API_BASE_URL}/auth/register`;
+const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+const REGISTER_API_URL = `${API_BASE_URL.replace(/\/+$/, "")}/auth/register`;
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -55,7 +56,14 @@ export default function RegisterScreen() {
         }),
       });
 
-      const data = await response.json();
+      const responseText = await response.text();
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        console.error("Backend returned non-JSON response:", responseText);
+        throw new Error("The server returned an unexpected response. Check the backend URL.");
+      }
 
       if (response.ok) {
         Alert.alert("Success", "Account created successfully!");

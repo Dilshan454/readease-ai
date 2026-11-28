@@ -18,6 +18,7 @@ const API_BASE_URL =
 
 interface ProgressSummary {
   totalRecords: number;
+  totalLessons: number;
   completedLessons: number;
   completionRate: number;
   totalExercisesAttempted: number;
@@ -39,6 +40,7 @@ interface ProgressRecord {
 
 const emptySummary: ProgressSummary = {
   totalRecords: 0,
+  totalLessons: 0,
   completedLessons: 0,
   completionRate: 0,
   totalExercisesAttempted: 0,
@@ -221,7 +223,7 @@ export default function ProgressScreen() {
 
             <Text style={styles.overviewFooter}>
               {summary.completedLessons} completed out of{" "}
-              {summary.totalRecords} progress records
+              {summary.totalLessons} lessons
             </Text>
           </View>
 
