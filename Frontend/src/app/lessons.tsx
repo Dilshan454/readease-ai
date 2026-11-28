@@ -1,13 +1,15 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useLanguage } from "@/context/LanguageContext";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export default function LessonsScreen() {
   const router = useRouter();
@@ -23,90 +25,90 @@ export default function LessonsScreen() {
     return english;
   };
 
-  const lessons = [
-    {
-      id: "1",
-      number: "01",
-      title: getLabel(
-        "Basic English Words",
-        "அடிப்படை ஆங்கில சொற்கள்",
-        "මූලික ඉංග්‍රීසි වචන"
-      ),
-      description: getLabel(
-        "Learn common English words through simple examples.",
-        "எளிய உதாரணங்கள் மூலம் பொதுவான ஆங்கில சொற்களை கற்றுக்கொள்ளுங்கள்.",
-        "සරල උදාහරණ හරහා සාමාන්‍ය ඉංග්‍රීසි වචන ඉගෙන ගන්න."
-      ),
-      progress: 100,
-      status: "completed",
-      icon: "📖",
-    },
-    {
-      id: "2",
-      number: "02",
-      title: getLabel(
-        "Everyday Sentences",
-        "அன்றாட வாக்கியங்கள்",
-        "දෛනික වාක්‍ය"
-      ),
-      description: getLabel(
-        "Practice simple sentences used in everyday communication.",
-        "தினசரி தொடர்புகளில் பயன்படுத்தப்படும் எளிய வாக்கியங்களைப் பயிற்சி செய்யுங்கள்.",
-        "දෛනික සන්නිවේදනයේ භාවිතා වන සරල වාක්‍ය පුහුණු වන්න."
-      ),
-      progress: 45,
-      status: "current",
-      icon: "💬",
-    },
-    {
-      id: "3",
-      number: "03",
-      title: getLabel(
-        "Reading Practice",
-        "வாசிப்பு பயிற்சி",
-        "කියවීමේ පුහුණුව"
-      ),
-      description: getLabel(
-        "Improve your reading skills with short and simple passages.",
-        "குறுகிய மற்றும் எளிய பகுதிகள் மூலம் உங்கள் வாசிப்பு திறனை மேம்படுத்துங்கள்.",
-        "කෙටි සහ සරල පාඨ මගින් ඔබේ කියවීමේ හැකියාව වැඩිදියුණු කරගන්න."
-      ),
-      progress: 0,
-      status: "locked",
-      icon: "📚",
-    },
-    {
-      id: "4",
-      number: "04",
-      title: getLabel(
-        "Vocabulary Builder",
-        "சொற்களஞ்சிய வளர்ப்பு",
-        "වචන මාලාව වර්ධනය"
-      ),
-      description: getLabel(
-        "Build your vocabulary with useful new words.",
-        "பயனுள்ள புதிய சொற்கள் மூலம் உங்கள் சொற்களஞ்சியத்தை வளர்த்துக் கொள்ளுங்கள்.",
-        "ප්‍රයෝජනවත් නව වචන මගින් ඔබේ වචන මාලාව වර්ධනය කරගන්න."
-      ),
-      progress: 0,
-      status: "locked",
-      icon: "🧠",
-    },
-  ];
+  const API_BASE_URL =
+    process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+
+  const [lessons, setLessons] = useState<any[]>([]);
+  const [progressRecords, setProgressRecords] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetchLessonsAndProgress();
+  }, []);
+
+  const fetchLessonsAndProgress = async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const token = await AsyncStorage.getItem("authToken");
+
+      if (!token) {
+        throw new Error("Please login again.");
+      }
+
+      const headers = {
+        Authorization: `Bearer ${token}`,
+      };
+
+      const [lessonsResponse, progressResponse] = await Promise.all([
+        fetch(`${API_BASE_URL}/lessons`, { headers }),
+        fetch(`${API_BASE_URL}/progress`, { headers }),
+      ]);
+
+      if (!lessonsResponse.ok || !progressResponse.ok) {
+        throw new Error("Failed to load learning data.");
+      }
+
+      const lessonsData = await lessonsResponse.json();
+      const progressData = await progressResponse.json();
+
+      setLessons(
+        Array.isArray(lessonsData)
+          ? lessonsData
+          : lessonsData.lessons || []
+      );
+
+      setProgressRecords(progressData.progress || []);
+    } catch (err: any) {
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getLessonStatus = (lessonId: string) => {
+    const record = progressRecords.find(
+      (p) => p.lesson?._id === lessonId && p.completed === true
+    );
+
+    return record ? "completed" : "current";
+  };
+
+  const getLessonProgress = (lessonId: string) => {
+    return getLessonStatus(lessonId) === "completed" ? 100 : 0;
+  };
+
+  const completedLessons = lessons.filter(
+    (lesson) => getLessonStatus(lesson._id) === "completed"
+  ).length;
+
+  const overallProgress =
+    lessons.length > 0
+      ? Math.round((completedLessons / lessons.length) * 100)
+      : 0;
 
   const getStatusText = (status: string) => {
     if (status === "completed") {
       return getLabel("Completed", "முடிந்தது", "සම්පූර්ණයි");
     }
-    if (status === "current") {
-      return getLabel("Continue", "தொடரவும்", "ඉදිරියට යන්න");
-    }
-    return getLabel("Locked", "பூட்டப்பட்டுள்ளது", "අගුළු දමා ඇත");
+
+    return getLabel("Start Lesson", "தொடங்குங்கள்", "ආරම්භ කරන්න");
   };
 
-  const handleLessonPress = (id: string, status: string) => {
-    if (status === "locked") return;
-    router.push(`/lessons/${id}`); // Dynamic route වෙත යයි
+  const handleLessonPress = (id: string) => {
+    router.push(`/lessons/${id}`);
   };
 
   return (
@@ -139,6 +141,28 @@ export default function LessonsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+                {loading && (
+          <View style={{ padding: 30, alignItems: "center" }}>
+            <ActivityIndicator size="large" color="#3157A4" />
+            <Text style={{ marginTop: 10, color: "#6B7280" }}>
+              Loading lessons...
+            </Text>
+          </View>
+        )}
+
+        {error !== "" && !loading && (
+          <View style={{ padding: 20 }}>
+            <Text style={{ color: "#D32F2F", marginBottom: 10 }}>
+              {error}
+            </Text>
+
+            <TouchableOpacity onPress={fetchLessonsAndProgress}>
+              <Text style={{ color: "#3157A4", fontWeight: "bold" }}>
+                Retry
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}  
         {/* Intro */}
         <View style={styles.introSection}>
           <Text style={styles.title}>
@@ -160,7 +184,7 @@ export default function LessonsScreen() {
               <Text style={styles.progressLabel}>
                 {getLabel("Overall Progress", "மொத்த முன்னேற்றம்", "සමස්ත ප්‍රගතිය")}
               </Text>
-              <Text style={styles.progressPercentage}>35%</Text>
+              <Text style={styles.progressPercentage}>{overallProgress}%</Text>
             </View>
             <View style={styles.progressIconContainer}>
               <Text style={styles.progressIcon}>🎯</Text>
@@ -184,99 +208,110 @@ export default function LessonsScreen() {
         </Text>
 
         {/* Lesson Cards */}
-        {lessons.map((lesson) => (
-          <View
-            key={lesson.id}
-            style={[
-              styles.lessonCard,
-              lesson.status === "locked" && styles.lockedLessonCard,
-            ]}
-          >
-            <View style={styles.lessonTop}>
-              <View
-                style={[
-                  styles.lessonIconContainer,
-                  lesson.status === "completed" && styles.completedIconContainer,
-                  lesson.status === "current" && styles.currentIconContainer,
-                  lesson.status === "locked" && styles.lockedIconContainer,
-                ]}
-              >
-                <Text style={styles.lessonIcon}>
-                  {lesson.status === "locked" ? "🔒" : lesson.icon}
-                </Text>
-              </View>
+        {!loading &&
+          lessons.map((lesson, index) => {
+            const status = getLessonStatus(lesson._id);
+            const progress = getLessonProgress(lesson._id);
 
-              <View style={styles.lessonNumberContainer}>
-                <Text style={styles.lessonNumber}>
-                  {getLabel(`Lesson ${lesson.number}`, `பாடம் ${lesson.number}`, `පාඩම ${lesson.number}`)}
-                </Text>
-                <View
-                  style={[
-                    styles.statusBadge,
-                    lesson.status === "completed" && styles.completedBadge,
-                    lesson.status === "current" && styles.currentBadge,
-                    lesson.status === "locked" && styles.lockedBadge,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.statusText,
-                      lesson.status === "completed" && styles.completedStatusText,
-                      lesson.status === "current" && styles.currentStatusText,
-                      lesson.status === "locked" && styles.lockedStatusText,
-                    ]}
-                  >
-                    {getStatusText(lesson.status)}
-                  </Text>
-                </View>
-              </View>
-            </View>
+            const icons = ["📖", "💬", "📚", "🧠"];
 
-            <Text style={styles.lessonTitle}>{lesson.title}</Text>
-            <Text style={styles.lessonDescription}>{lesson.description}</Text>
-
-            {lesson.status !== "locked" && (
-              <View style={styles.lessonProgressSection}>
-                <View style={styles.lessonProgressHeader}>
-                  <Text style={styles.lessonProgressLabel}>
-                    {getLabel("Progress", "முன்னேற்றம்", "ප්‍රගතිය")}
-                  </Text>
-                  <Text style={styles.lessonProgressValue}>{lesson.progress}%</Text>
-                </View>
-                <View style={styles.lessonProgressBackground}>
+            return (
+              <View key={lesson._id} style={styles.lessonCard}>
+                <View style={styles.lessonTop}>
                   <View
                     style={[
-                      styles.lessonProgressFill,
-                      { width: `${lesson.progress}%` },
+                      styles.lessonIconContainer,
+                      status === "completed" &&
+                        styles.completedIconContainer,
+                      status === "current" &&
+                        styles.currentIconContainer,
                     ]}
-                  />
-                </View>
-              </View>
-            )}
+                  >
+                    <Text style={styles.lessonIcon}>
+                      {status === "completed"
+                        ? "✅"
+                        : icons[index % icons.length]}
+                    </Text>
+                  </View>
 
-            <TouchableOpacity
-              style={[
-                styles.lessonButton,
-                lesson.status === "locked" && styles.lockedLessonButton,
-              ]}
-              activeOpacity={0.8}
-              disabled={lesson.status === "locked"}
-              onPress={() => handleLessonPress(lesson.id, lesson.status)}
-            >
-              <Text
-                style={[
-                  styles.lessonButtonText,
-                  lesson.status === "locked" && styles.lockedLessonButtonText,
-                ]}
-              >
-                {getStatusText(lesson.status)}
-              </Text>
-              {lesson.status !== "locked" && (
-                <Text style={styles.lessonButtonArrow}>→</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        ))}
+                  <View style={styles.lessonNumberContainer}>
+                    <Text style={styles.lessonNumber}>
+                      {getLabel(
+                        `Lesson ${index + 1}`,
+                        `பாடம் ${index + 1}`,
+                        `පාඩම ${index + 1}`
+                      )}
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        status === "completed"
+                          ? styles.completedBadge
+                          : styles.currentBadge,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusText,
+                          status === "completed"
+                            ? styles.completedStatusText
+                            : styles.currentStatusText,
+                        ]}
+                      >
+                        {getStatusText(status)}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <Text style={styles.lessonTitle}>
+                  {lesson.title}
+                </Text>
+
+                <Text style={styles.lessonDescription}>
+                  {lesson.description}
+                </Text>
+
+                <View style={styles.lessonProgressSection}>
+                  <View style={styles.lessonProgressHeader}>
+                    <Text style={styles.lessonProgressLabel}>
+                      {getLabel("Progress", "முன்னேற்றம்", "ප්‍රගතිය")}
+                    </Text>
+
+                    <Text style={styles.lessonProgressValue}>
+                      {progress}%
+                    </Text>
+                  </View>
+
+                  <View style={styles.lessonProgressBackground}>
+                    <View
+                      style={[
+                        styles.lessonProgressFill,
+                        { width: `${progress}%` },
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.lessonButton}
+                  activeOpacity={0.8}
+                  onPress={() => handleLessonPress(lesson._id)}
+                >
+                  <Text style={styles.lessonButtonText}>
+                    {getLabel(
+                      "Start Lesson",
+                      "பாடத்தைத் தொடங்குங்கள்",
+                      "පාඩම ආරම්භ කරන්න"
+                    )}
+                  </Text>
+
+                  <Text style={styles.lessonButtonArrow}>→</Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
 
         <View style={styles.bottomSpace} />
       </ScrollView>
@@ -351,7 +386,11 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     marginBottom: 10,
   },
-  progressBarFill: { width: "35%", height: "100%", backgroundColor: "#FFFFFF", borderRadius: 10 },
+  progressBarFill: {
+  height: "100%",
+  backgroundColor: "#FFFFFF",
+  borderRadius: 10,
+},
   progressText: { fontSize: 12, color: "#EAF0FF", lineHeight: 18 },
   sectionTitle: { fontSize: 19, fontWeight: "800", color: "#1F2937", marginBottom: 13 },
   lessonCard: {
