@@ -9,9 +9,9 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useLanguage } from "@/context/LanguageContext";
+import { API_URL } from "@/constants/api";
 
-const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_BASE_URL = API_URL || process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
 const REGISTER_API_URL = `${API_BASE_URL.replace(/\/+$/, "")}/auth/register`;
 
 export default function RegisterScreen() {
@@ -31,10 +31,19 @@ export default function RegisterScreen() {
   const [showConfirmPassword, setShowConfirmPassword] =
     useState(false);
 
-
   const handleRegister = async () => {
-    if (!fullName || !email || !password || !confirmPassword) {
+    if (!fullName.trim() || !email.trim() || !password || !confirmPassword) {
       Alert.alert("Error", "Please fill in all fields");
+      return;
+    }
+
+    if (!email.includes("@") || !email.includes(".")) {
+      Alert.alert("Error", "Please enter a valid email address");
+      return;
+    }
+
+    if (password.length < 6) {
+      Alert.alert("Error", "Password must be at least 6 characters");
       return;
     }
 
@@ -50,16 +59,16 @@ export default function RegisterScreen() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          name: fullName,
-          email: email,
+          name: fullName.trim(),
+          email: email.trim().toLowerCase(),
           password: password,
         }),
       });
 
       const responseText = await response.text();
-      let data;
+      let data: { message?: string } = {};
       try {
-        data = JSON.parse(responseText);
+        data = responseText ? JSON.parse(responseText) : {};
       } catch {
         console.error("Backend returned non-JSON response:", responseText);
         throw new Error("The server returned an unexpected response. Check the backend URL.");
@@ -79,7 +88,6 @@ export default function RegisterScreen() {
       Alert.alert("Error", "Cannot connect to backend server");
     }
   };
-
 
   return (
     <View style={styles.container}>
