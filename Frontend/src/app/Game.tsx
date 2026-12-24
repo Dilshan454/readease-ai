@@ -1,4 +1,5 @@
 import React, { useState,useEffect } from "react";
+import type { StyleProp, ViewStyle } from "react-native";
 import {
   View,
   Text,
@@ -181,7 +182,7 @@ export default function GameScreen() {
                 {currentQuiz.options.map((option, index) => {
                   const isSelected = selectedAnswer === index;
                   const isCorrect = index === currentQuiz.correctIndex;
-                  let bgStyle = styles.optionItem;
+                  let bgStyle: StyleProp<ViewStyle> = styles.optionItem;
 
                   if (selectedAnswer !== null) {
                     if (isCorrect) bgStyle = [styles.optionItem, styles.correctOption];

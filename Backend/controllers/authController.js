@@ -4,7 +4,9 @@ const User = require("../models/User");
 
 const registerUser = async (req, res) => {
     try {
-        const { name, email, password } = req.body;
+        const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+        const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+        const password = typeof req.body?.password === "string" ? req.body.password : "";
 
         if (!name || !email || !password) {
             return res.status(400).json({
@@ -28,7 +30,7 @@ const registerUser = async (req, res) => {
             password: hashedPassword
         });
 
-        res.status(201).json({
+        return res.status(201).json({
             message: "User registered successfully",
             user: {
                 id: user._id,
@@ -40,10 +42,11 @@ const registerUser = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            message: "Server error",
-            error: error.message
-        });
+        if (error.code === 11000) {
+            return res.status(409).json({ message: "User already exists" });
+        }
+        console.error("Registration failed:", error.message);
+        return res.status(500).json({ message: "Unable to register user" });
     }
 };
 

@@ -12,7 +12,13 @@ import {
   ScrollView,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { API_URL } from "@/constants/api";   
+import { API_URL } from "@/constants/api";
+
+const API_BASE_URL = (
+  API_URL ||
+  process.env.EXPO_PUBLIC_API_URL ||
+  "http://localhost:5000/api"
+).replace(/\/+$/, "");
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -40,22 +46,34 @@ export default function LoginScreen() {
     }
 
     setLoading(true);
-
     try {
-      const response = await fetch(`${API_URL}/auth/login`, {  
+      const normalizedEmail = email.trim().toLowerCase();
+      const response = await fetch(`${API_BASE_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          password: password,
+          email: normalizedEmail,
+          password,
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
+      const responseText = await response.text();
+      let data: {
+        message?: string;
+        token?: string;
+        user?: { name?: string };
+      } = {};
+      try {
+        data = responseText ? JSON.parse(responseText) : {};
+      } catch {
+        console.error("Backend returned non-JSON response:", responseText);
+        setErrorMsg("The server returned an unexpected response. Check the backend.");
+        return;
+      }
 
       if (response.ok && data.token) {
         await AsyncStorage.setItem("authToken", data.token);
-        await AsyncStorage.setItem("userEmail", email.trim().toLowerCase());
+        await AsyncStorage.setItem("userEmail", normalizedEmail);
         if (data.user?.name) {
           await AsyncStorage.setItem("userName", data.user.name);
         }
@@ -70,8 +88,6 @@ export default function LoginScreen() {
       setLoading(false);
     }
   };
-
-
 
   return (
     <KeyboardAvoidingView
@@ -102,7 +118,7 @@ export default function LoginScreen() {
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
-          autoCapitalize="none" 
+          autoCapitalize="none"
           autoCorrect={false}
           editable={!loading}
         />
@@ -116,18 +132,13 @@ export default function LoginScreen() {
             placeholderTextColor="#9CA3AF"
             value={password}
             onChangeText={setPassword}
-            secureTextEntry={!showPassword} 
+            secureTextEntry={!showPassword}
             editable={!loading}
           />
           <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
             <Text style={styles.showText}>{showPassword ? "Hide" : "Show"}</Text>
           </TouchableOpacity>
         </View>
-
-        {/* Forgot password - disabled until route exists */}
-        {/* <TouchableOpacity onPress={() => router.push("/forgot-password")}>
-          <Text style={styles.forgotText}>Forgot Password?</Text>
-        </TouchableOpacity> */}
 
         {/* Login button */}
         <TouchableOpacity
@@ -149,23 +160,15 @@ export default function LoginScreen() {
             <Text style={styles.registerLink}>Register</Text>
           </TouchableOpacity>
         </View>
-
-        {/* Demo button */}
-        {/*<TouchableOpacity
-          style={styles.demoButton}
-          onPress={() => router.replace("/home")}
-        >
-          <Text style={styles.demoText}>Continue as Guest (Demo)</Text>
-        </TouchableOpacity>*/}
       </ScrollView>
     </KeyboardAvoidingView>
   );
-};
+}
 
 const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
-    backgroundColor: "#F7F9FC", 
+    backgroundColor: "#F7F9FC",
     paddingHorizontal: 24,
     paddingTop: 70,
     paddingBottom: 30,
@@ -173,7 +176,7 @@ const styles = StyleSheet.create({
   logo: {
     fontSize: 30,
     fontWeight: "800",
-    color: "#3157A4", 
+    color: "#3157A4",
     textAlign: "center",
     marginBottom: 35,
   },
@@ -213,32 +216,16 @@ const styles = StyleSheet.create({
   },
   passwordInput: { flex: 1, paddingVertical: 15, fontSize: 16, color: "#1F2937" },
   showText: { color: "#3157A4", fontSize: 14, fontWeight: "700" },
-  forgotText: {
-    color: "#3157A4",
-    fontSize: 14,
-    fontWeight: "600",
-    textAlign: "right",
-    marginBottom: 25,
-    marginTop: 8,
-  },
   loginButton: {
     backgroundColor: "#3157A4",
     paddingVertical: 16,
     borderRadius: 14,
     alignItems: "center",
+    marginTop: 12,
     marginBottom: 20,
   },
   loginButtonText: { color: "#FFFFFF", fontSize: 17, fontWeight: "700" },
   registerContainer: { flexDirection: "row", justifyContent: "center" },
   registerText: { color: "#6B7280", fontSize: 14 },
   registerLink: { color: "#3157A4", fontSize: 14, fontWeight: "700" },
-  demoButton: {
-    marginTop: 28,
-    borderWidth: 1,
-    borderColor: "#3157A4",
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  demoText: { color: "#3157A4", fontWeight: "700", fontSize: 14 },
 });

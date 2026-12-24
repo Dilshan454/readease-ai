@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -131,7 +131,7 @@ export default function LanguageScreen() {
 
       {/* Note - Translated dynamically */}
       <Text style={styles.note}>
-        {t.changeLanguageLater || "You can change your language later in Settings."}
+        {t.changeLanguageNote}
       </Text>
 
     </View>
@@ -140,11 +140,12 @@ export default function LanguageScreen() {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-    backgroundColor: "#F7F9FC",
-    paddingHorizontal: 24,
-    paddingTop: 55,
-  },
+  flex: 1,
+  backgroundColor: "#F7F9FC",
+  paddingHorizontal: 24,
+  paddingTop: 30,
+  paddingBottom: 30,
+},
 
   header: {
     alignItems: "center",

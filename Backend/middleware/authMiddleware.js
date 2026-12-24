@@ -10,7 +10,10 @@ const protect = (req, res, next) => {
             });
         }
 
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const decoded = jwt.verify(
+            token,
+            process.env.JWT_SECRET || "readease_secret_key_fallback"
+        );
 
         req.user = decoded;
 
