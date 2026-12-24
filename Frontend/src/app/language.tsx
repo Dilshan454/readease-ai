@@ -131,7 +131,7 @@ export default function LanguageScreen() {
 
       {/* Note - Translated dynamically */}
       <Text style={styles.note}>
-        {t.changeLanguageLater || "You can change your language later in Settings."}
+        {t.changeLanguageNote}
       </Text>
 
     </View>

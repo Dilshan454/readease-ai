@@ -18,7 +18,7 @@ export default function AiSupportScreen() {
   const { language } = useLanguage();
   
   // Explicitly defined ref type to avoid TS errors
-  const scrollViewRef = useRef<ScrollView | null>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [inputText, setInputText] = useState("");
