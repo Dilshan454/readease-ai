@@ -360,6 +360,7 @@ export default function HomeScreen() {
                     setUserName("");
                     setUserEmail("");
                     setIsEditing(false);
+                    setIsProfileModalVisible(false);
                   }}
                 >
                   <Text style={styles.actionButtonText}>
@@ -385,7 +386,7 @@ export default function HomeScreen() {
                   style={[styles.actionButton, { backgroundColor: "#10B981", marginBottom: 10 }]}
                   onPress={() => {
                     setIsProfileModalVisible(false);
-                    router.push("/login");
+                    router.push("/language");
                   }}
                 >
                   <Text style={styles.actionButtonText}>
