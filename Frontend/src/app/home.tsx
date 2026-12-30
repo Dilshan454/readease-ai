@@ -361,6 +361,8 @@ export default function HomeScreen() {
                     setUserEmail("");
                     setIsEditing(false);
                     setIsProfileModalVisible(false);
+
+                    router.replace("/language");
                   }}
                 >
                   <Text style={styles.actionButtonText}>
