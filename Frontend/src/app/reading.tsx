@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import {
   View,
@@ -9,6 +10,9 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  AppState,
+  Platform,
+  Modal,
 } from "react-native";
 
 import { useRouter } from "expo-router";
@@ -24,6 +28,8 @@ export default function ReadingScreen() {
   const [fontSize, setFontSize] = useState(20);
   const [lineSpacing, setLineSpacing] = useState(10);
   const [letterSpacing, setLetterSpacing] = useState(0);
+  const [settingsVisible, setSettingsVisible] = useState(false);
+  const [readingBackground, setReadingBackground] = useState("#FFFFFF");
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechSpeed, setSpeechSpeed] = useState(0.85);
@@ -31,9 +37,53 @@ export default function ReadingScreen() {
   const [uploadedText, setUploadedText] = useState("");
   const [selectedFileName, setSelectedFileName] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
+  const [uploadError, setUploadError] = useState("");
 
   const [summaryText, setSummaryText] = useState("");
   const [isSummarizing, setIsSummarizing] = useState(false);
+
+  useEffect(() => {
+  const stopSpeech = () => {
+    void Speech.stop().catch(console.error);
+    setIsSpeaking(false);
+  };
+
+  const subscription = AppState.addEventListener(
+    "change",
+    (nextAppState) => {
+      if (nextAppState !== "active") {
+        stopSpeech();
+      }
+    }
+  );
+
+
+  const handleVisibilityChange = () => {
+    if (document.hidden) {
+      stopSpeech();
+    }
+  };
+
+  if (Platform.OS === "web") {
+    document.addEventListener(
+      "visibilitychange",
+      handleVisibilityChange
+    );
+  }
+
+  return () => {
+    subscription.remove();
+
+    if (Platform.OS === "web") {
+      document.removeEventListener(
+        "visibilitychange",
+        handleVisibilityChange
+      );
+    }
+
+    void Speech.stop().catch(console.error);
+  };
+}, []);
 
   const getText = () => {
     if (language === "tamil") {
@@ -65,6 +115,7 @@ export default function ReadingScreen() {
   };
 
   const handlePickAndExtractFile = async () => {
+    setUploadError("");
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: [
@@ -82,25 +133,50 @@ export default function ReadingScreen() {
       const file = result.assets[0];
       const maxBytes = 10 * 1024 * 1024;
       if (file.size && file.size > maxBytes) {
-        Alert.alert(
-          getLabel("File too large", "கோப்பு மிகப் பெரியது", "ගොනුව විශාල වැඩියි"),
-          getLabel("Please choose a file smaller than 10 MB.", "10 MB-ஐ விடச் சிறிய கோப்பைத் தேர்ந்தெடுக்கவும்.", "කරුණාකර 10 MB ට අඩු ගොනුවක් තෝරන්න.")
+        setUploadError(
+          getLabel(
+            "File is too large. Maximum size is 10 MB.",
+            "கோப்பு மிகப் பெரியது. அதிகபட்ச அளவு 10 MB.",
+            "ගොනුව විශාල වැඩියි. උපරිම ප්‍රමාණය 10 MB."
+          )
         );
+
         return;
       }
 
-      setIsExtracting(true);
-      const formData = new FormData();
-      formData.append("file", {
-        uri: file.uri,
-        name: file.name || "reading-upload",
-        type: file.mimeType || "application/octet-stream",
-      } as any);
+     setIsExtracting(true);
 
-      const response = await fetch(`${API_BASE_URL}/api/text-extraction/extract`, {
-        method: "POST",
-        body: formData,
-      });
+const token = await AsyncStorage.getItem("authToken");
+
+if (!token) {
+  throw new Error("Please login again.");
+}
+
+const formData = new FormData();
+
+  if (Platform.OS === "web") {
+    const webFile =
+      file.file || (await (await fetch(file.uri)).blob());
+
+    formData.append("file", webFile, file.name);
+  } else {
+    formData.append("file", {
+      uri: file.uri,
+      name: file.name,
+      type: file.mimeType || "application/octet-stream",
+    } as any);
+  }
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/text-extraction/extract`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+    }
+  );
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Text extraction failed.");
       const extracted = typeof data.text === "string" ? data.text.trim() : "";
@@ -120,6 +196,7 @@ export default function ReadingScreen() {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
+      setUploadError(message);
       Alert.alert(
         getLabel("Could not read file", "கோப்பைப் படிக்க முடியவில்லை", "ගොනුව කියවිය නොහැක"),
         `${message}\n\n${getLabel("Check that the backend is running and EXPO_PUBLIC_API_URL is correct.", "Backend இயங்குகிறதா மற்றும் EXPO_PUBLIC_API_URL சரியா என்பதைச் சரிபார்க்கவும்.", "Backend එක ක්‍රියාත්මකද සහ EXPO_PUBLIC_API_URL නිවැරදිද පරීක්ෂා කරන්න.")}`
@@ -200,7 +277,7 @@ export default function ReadingScreen() {
   };
 
   const getSpeedLabel = () => {
-    if (speechSpeed === 0.6) {
+    if (speechSpeed === 0.3) {
       return getLabel("Slow", "மெதுவாக", "මන්දගාමී");
     }
 
@@ -295,9 +372,14 @@ export default function ReadingScreen() {
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => {
-            Speech.stop();
+            void Speech.stop().catch(console.error);
             setIsSpeaking(false);
-            router.back();
+
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/home");
+            }
           }}
         >
           <Text style={styles.backIcon}>‹</Text>
@@ -321,7 +403,12 @@ export default function ReadingScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity style={styles.settingsButton}>
+        <TouchableOpacity
+          style={styles.settingsButton}
+          onPress={() => setSettingsVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={getLabel("Reading Settings", "வாசிப்பு அமைப்புகள்", "කියවීමේ සැකසුම්")}
+        >
           <Text style={styles.settingsIcon}>⚙️</Text>
         </TouchableOpacity>
       </View>
@@ -348,7 +435,11 @@ export default function ReadingScreen() {
             {getLabel("Upload or paste a paragraph", "ஒரு பத்தியைப் பதிவேற்றவும் அல்லது ஒட்டவும்", "ජේදයක් upload කරන්න හෝ paste කරන්න")}
           </Text>
           <Text style={styles.inputHint}>
-            {getLabel("Supports PDF, Word, TXT and images. The app extracts the text before reading.", "PDF, Word, TXT மற்றும் படங்களை ஆதரிக்கிறது.", "PDF, Word, TXT සහ පින්තූර සහාය දක්වයි. කියවීමට පෙර පාඨය ලබාගනී.")}
+            {getLabel(
+              "Supported: PDF, DOCX, TXT and images (Max 10 MB)",
+              "PDF, DOCX, TXT மற்றும் படங்கள் (அதிகபட்சம் 10 MB)",
+              "PDF, DOCX, TXT සහ පින්තූර (උපරිම 10 MB)"
+            )}
           </Text>
           <TouchableOpacity
             style={styles.uploadButton}
@@ -358,7 +449,48 @@ export default function ReadingScreen() {
           >
             {isExtracting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.uploadButtonText}>📎  {getLabel("Choose a file", "கோப்பைத் தேர்ந்தெடுக்கவும்", "ගොනුවක් තෝරන්න")}</Text>}
           </TouchableOpacity>
-          {selectedFileName ? <Text style={styles.fileName}>{selectedFileName}</Text> : null}
+          {uploadError !== "" && (
+            <Text
+              style={{
+                color: "#B42318",
+                backgroundColor: "#FEE2E2",
+                padding: 12,
+                borderRadius: 10,
+                marginTop: 8,
+                fontSize: 13,
+              }}
+            >
+              {uploadError}
+            </Text>
+          )}
+          {selectedFileName ? (
+            <View style={{ marginTop: 8 }}>
+              <Text style={styles.fileName}>
+                {selectedFileName}
+              </Text>
+
+              <TouchableOpacity
+                style={styles.clearTextButton}
+                onPress={() => {
+                  setUploadedText("");
+                  setSelectedFileName("");
+                  setPastedText("");
+                  setSummaryText("");
+
+                  void Speech.stop().catch(console.error);
+                  setIsSpeaking(false);
+                }}
+              >
+                <Text style={styles.clearTextButtonText}>
+                  {getLabel(
+                    "Remove File",
+                    "கோப்பை நீக்கவும்",
+                    "ගොනුව ඉවත් කරන්න"
+                  )}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           <Text style={styles.orText}>{getLabel("OR paste text below", "அல்லது கீழே உரையை ஒட்டவும்", "නැතිනම් පහතින් text paste කරන්න")}</Text>
           <TextInput
             style={[styles.pasteInput, { fontSize: Math.min(fontSize, 24), lineHeight: Math.min(fontSize, 24) + lineSpacing, letterSpacing }]}
@@ -376,7 +508,7 @@ export default function ReadingScreen() {
             textAlignVertical="top"
             accessibilityLabel={getLabel("Paragraph text input", "பத்தி உரை உள்ளீடு", "ජේද පෙළ ඇතුළත් කිරීම")}
           />
-          {(pastedText.trim() || uploadedText.trim()) ? (
+          {pastedText.trim() ? (
             <TouchableOpacity
               style={styles.clearTextButton}
               onPress={() => {
@@ -395,7 +527,7 @@ export default function ReadingScreen() {
 
         {/* Reading Card */}
 
-        <View style={styles.readingCard}>
+        <View style={[styles.readingCard, { backgroundColor: readingBackground }]}>
           <View style={styles.lessonHeader}>
             <View style={styles.lessonBadge}>
               <Text style={styles.lessonBadgeText}>
@@ -473,17 +605,17 @@ export default function ReadingScreen() {
               <TouchableOpacity
                 style={[
                   styles.speedButton,
-                  speechSpeed === 0.6 &&
+                  speechSpeed === 0.3 &&
                     styles.selectedSpeedButton,
                 ]}
                 onPress={() =>
-                  handleSpeedChange(0.6)
+                  handleSpeedChange(0.3)
                 }
               >
                 <Text
                   style={[
                     styles.speedButtonText,
-                    speechSpeed === 0.6 &&
+                    speechSpeed === 0.3 &&
                       styles.selectedSpeedText,
                   ]}
                 >
@@ -570,192 +702,6 @@ export default function ReadingScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Reading Preferences */}
-
-        <Text style={styles.sectionTitle}>
-          {getLabel(
-            "Reading Preferences",
-            "வாசிப்பு விருப்பங்கள்",
-            "කියවීමේ මනාප"
-          )}
-        </Text>
-
-        {/* Font Size */}
-
-        <View style={styles.controlCard}>
-          <View style={styles.controlHeader}>
-            <View>
-              <Text style={styles.controlTitle}>
-                {getLabel(
-                  "Font Size",
-                  "எழுத்து அளவு",
-                  "අකුරු ප්‍රමාණය"
-                )}
-              </Text>
-
-              <Text style={styles.controlValue}>
-                {fontSize}px
-              </Text>
-            </View>
-
-            <View style={styles.controlButtons}>
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={decreaseFont}
-              >
-                <Text style={styles.controlButtonText}>
-                  −
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={increaseFont}
-              >
-                <Text style={styles.controlButtonText}>
-                  +
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* Line Spacing */}
-
-        <View style={styles.controlCard}>
-          <View style={styles.controlHeader}>
-            <View>
-              <Text style={styles.controlTitle}>
-                {getLabel(
-                  "Line Spacing",
-                  "வரி இடைவெளி",
-                  "පේළි අතර ඉඩ"
-                )}
-              </Text>
-
-              <Text style={styles.controlValue}>
-                {lineSpacing}
-              </Text>
-            </View>
-
-            <View style={styles.controlButtons}>
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={decreaseLineSpacing}
-              >
-                <Text style={styles.controlButtonText}>
-                  −
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={increaseLineSpacing}
-              >
-                <Text style={styles.controlButtonText}>
-                  +
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* Letter Spacing */}
-
-        <View style={styles.controlCard}>
-          <View style={styles.controlHeader}>
-            <View>
-              <Text style={styles.controlTitle}>
-                {getLabel(
-                  "Letter Spacing",
-                  "எழுத்து இடைவெளி",
-                  "අකුරු අතර ඉඩ"
-                )}
-              </Text>
-
-              <Text style={styles.controlValue}>
-                {letterSpacing}
-              </Text>
-            </View>
-
-            <View style={styles.controlButtons}>
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={decreaseLetterSpacing}
-              >
-                <Text style={styles.controlButtonText}>
-                  −
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.controlButton}
-                onPress={increaseLetterSpacing}
-              >
-                <Text style={styles.controlButtonText}>
-                  +
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* Background */}
-
-        <Text style={styles.sectionTitle}>
-          {getLabel(
-            "Reading Background",
-            "வாசிப்பு பின்னணி",
-            "කියවීමේ පසුබිම"
-          )}
-        </Text>
-
-        <View style={styles.backgroundCard}>
-          <TouchableOpacity
-            style={[
-              styles.backgroundOption,
-              styles.whiteBackground,
-            ]}
-          >
-            <Text style={styles.backgroundText}>
-              Aa
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.backgroundOption,
-              styles.creamBackground,
-            ]}
-          >
-            <Text style={styles.backgroundText}>
-              Aa
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.backgroundOption,
-              styles.blueBackground,
-            ]}
-          >
-            <Text style={styles.backgroundText}>
-              Aa
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.backgroundOption,
-              styles.greenBackground,
-            ]}
-          >
-            <Text style={styles.backgroundText}>
-              Aa
-            </Text>
-          </TouchableOpacity>
-        </View>
-
         {/* Reading Tip */}
 
         <View style={styles.tipCard}>
@@ -784,6 +730,264 @@ export default function ReadingScreen() {
 
         <View style={styles.bottomSpace} />
       </ScrollView>
+
+      {/* Reading Settings */}
+      <Modal
+        visible={settingsVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSettingsVisible(false)}
+      >
+        <View style={styles.settingsOverlay}>
+          <View style={styles.settingsPanel} accessibilityViewIsModal>
+            <Text style={styles.settingsTitle}>
+              {getLabel("Reading Settings", "வாசிப்பு அமைப்புகள்", "කියවීමේ සැකසුම්")}
+            </Text>
+
+            <Text style={styles.previewLabel}>
+              {getLabel("Live Preview", "நேரடி முன்னோட்டம்", "සජීවී පෙරදසුන")}
+            </Text>
+
+            <View style={[styles.previewCard, { backgroundColor: readingBackground }]}>
+              <Text
+                numberOfLines={3}
+                style={[
+                  styles.previewText,
+                  {
+                    fontSize,
+                    lineHeight: fontSize + lineSpacing,
+                    letterSpacing,
+                  },
+                ]}
+              >
+                {getCurrentReadingText()}
+              </Text>
+            </View>
+
+            <ScrollView
+              style={styles.settingsScroll}
+              contentContainerStyle={styles.settingsScrollContent}
+              showsVerticalScrollIndicator
+            >
+                {/* Reading Preferences */}
+
+                <Text style={styles.sectionTitle}>
+                  {getLabel(
+                    "Reading Preferences",
+                    "வாசிப்பு விருப்பங்கள்",
+                    "කියවීමේ මනාප"
+                  )}
+                </Text>
+
+                {/* Font Size */}
+
+                <View style={styles.controlCard}>
+                  <View style={styles.controlHeader}>
+                    <View>
+                      <Text style={styles.controlTitle}>
+                        {getLabel(
+                          "Font Size",
+                          "எழுத்து அளவு",
+                          "අකුරු ප්‍රමාණය"
+                        )}
+                      </Text>
+
+                      <Text style={styles.controlValue}>
+                        {fontSize}px
+                      </Text>
+                    </View>
+
+                    <View style={styles.controlButtons}>
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={decreaseFont}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          −
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={increaseFont}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          +
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Line Spacing */}
+
+                <View style={styles.controlCard}>
+                  <View style={styles.controlHeader}>
+                    <View>
+                      <Text style={styles.controlTitle}>
+                        {getLabel(
+                          "Line Spacing",
+                          "வரி இடைவெளி",
+                          "පේළි අතර ඉඩ"
+                        )}
+                      </Text>
+
+                      <Text style={styles.controlValue}>
+                        {lineSpacing}
+                      </Text>
+                    </View>
+
+                    <View style={styles.controlButtons}>
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={decreaseLineSpacing}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          −
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={increaseLineSpacing}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          +
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Letter Spacing */}
+
+                <View style={styles.controlCard}>
+                  <View style={styles.controlHeader}>
+                    <View>
+                      <Text style={styles.controlTitle}>
+                        {getLabel(
+                          "Letter Spacing",
+                          "எழுத்து இடைவெளி",
+                          "අකුරු අතර ඉඩ"
+                        )}
+                      </Text>
+
+                      <Text style={styles.controlValue}>
+                        {letterSpacing}
+                      </Text>
+                    </View>
+
+                    <View style={styles.controlButtons}>
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={decreaseLetterSpacing}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          −
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.controlButton}
+                        onPress={increaseLetterSpacing}
+                      >
+                        <Text style={styles.controlButtonText}>
+                          +
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Background */}
+
+                <Text style={styles.sectionTitle}>
+                  {getLabel(
+                    "Reading Background",
+                    "வாசிப்பு பின்னணி",
+                    "කියවීමේ පසුබිම"
+                  )}
+                </Text>
+
+                <View style={styles.backgroundCard}>
+                  <TouchableOpacity
+                    style={[
+                      styles.backgroundOption,
+                      styles.whiteBackground,
+                      readingBackground === "#FFFFFF" && styles.selectedBackground,
+                    ]}
+                    onPress={() => setReadingBackground("#FFFFFF")}
+                    accessibilityRole="button"
+                    accessibilityLabel={getLabel("White", "வெள்ளை", "සුදු")}
+                    accessibilityState={{ selected: readingBackground === "#FFFFFF" }}
+                  >
+                    <Text style={styles.backgroundText}>
+                      Aa
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.backgroundOption,
+                      styles.creamBackground,
+                      readingBackground === "#FFFBEA" && styles.selectedBackground,
+                    ]}
+                    onPress={() => setReadingBackground("#FFFBEA")}
+                    accessibilityRole="button"
+                    accessibilityLabel={getLabel("Cream", "கிரீம்", "ක්‍රීම්")}
+                    accessibilityState={{ selected: readingBackground === "#FFFBEA" }}
+                  >
+                    <Text style={styles.backgroundText}>
+                      Aa
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.backgroundOption,
+                      styles.blueBackground,
+                      readingBackground === "#EAF4FF" && styles.selectedBackground,
+                    ]}
+                    onPress={() => setReadingBackground("#EAF4FF")}
+                    accessibilityRole="button"
+                    accessibilityLabel={getLabel("Light blue", "இளம் நீலம்", "ලා නිල්")}
+                    accessibilityState={{ selected: readingBackground === "#EAF4FF" }}
+                  >
+                    <Text style={styles.backgroundText}>
+                      Aa
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.backgroundOption,
+                      styles.greenBackground,
+                      readingBackground === "#ECF8F1" && styles.selectedBackground,
+                    ]}
+                    onPress={() => setReadingBackground("#ECF8F1")}
+                    accessibilityRole="button"
+                    accessibilityLabel={getLabel("Light green", "இளம் பச்சை", "ලා කොළ")}
+                    accessibilityState={{ selected: readingBackground === "#ECF8F1" }}
+                  >
+                    <Text style={styles.backgroundText}>
+                      Aa
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.settingsDoneButton}
+              onPress={() => setSettingsVisible(false)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.readButtonText}>
+                {getLabel("Done", "முடிந்தது", "හරි")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1203,6 +1407,73 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     color: "#766431",
+  },
+
+  settingsOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 16,
+  },
+
+  settingsPanel: {
+    width: "100%",
+    maxWidth: 560,
+    height: "90%",
+    flexShrink: 1,
+    backgroundColor: "#F7F9FC",
+    borderRadius: 22,
+    padding: 16,
+  },
+
+  settingsTitle: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#1F2937",
+    marginBottom: 10,
+  },
+
+  previewLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#374151",
+    marginBottom: 6,
+  },
+
+  previewCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E7EBF1",
+    padding: 12,
+    marginBottom: 12,
+  },
+
+  previewText: {
+    color: "#1F2937",
+    fontWeight: "500",
+  },
+
+  settingsScroll: {
+    flex: 1,
+  },
+
+  settingsScrollContent: {
+    paddingBottom: 8,
+  },
+
+  selectedBackground: {
+    borderColor: "#3157A4",
+    borderWidth: 2,
+  },
+
+  settingsDoneButton: {
+    marginTop: 10,
+    backgroundColor: "#3157A4",
+    borderRadius: 14,
+    minHeight: 48,
+    justifyContent: "center",
+    alignItems: "center",
   },
 
   bottomSpace: {
