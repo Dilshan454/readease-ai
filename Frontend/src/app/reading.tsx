@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import {
@@ -21,6 +21,36 @@ import * as DocumentPicker from "expo-document-picker";
 import { useLanguage } from "@/context/LanguageContext";
 import { API_BASE_URL } from "@/constants/api";
 
+const ALLOWED_EXTENSIONS = [
+  ".pdf",
+  ".txt",
+  ".doc",
+  ".docx",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+];
+
+type UploadedFileMeta = {
+  name: string;
+  sizeKB: number;
+  chars: number;
+};
+
+const isAllowedFile = (name = "", mime = "") => {
+  const lowerName = name.toLowerCase();
+  const extMatch = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+  const mimeMatch =
+    mime === "application/pdf" ||
+    mime === "text/plain" ||
+    mime === "application/msword" ||
+    mime ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    mime.startsWith("image/");
+  return extMatch || mimeMatch;
+};
+
 export default function ReadingScreen() {
   const router = useRouter();
   const { language } = useLanguage();
@@ -39,11 +69,37 @@ export default function ReadingScreen() {
   const [isExtracting, setIsExtracting] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
+  const [uploadedMeta, setUploadedMeta] = useState<UploadedFileMeta | null>(null);
+
   const [summaryText, setSummaryText] = useState("");
   const [isSummarizing, setIsSummarizing] = useState(false);
+  
+
+  const [phoneticVisible, setPhoneticVisible] = useState(false);
+  const [phoneticWord, setPhoneticWord] = useState("");
+  const [phoneticLoading, setPhoneticLoading] = useState(false);
+  const [phoneticError, setPhoneticError] = useState("");
+  const [isPronouncing, setIsPronouncing] = useState(false);
+  const pronunciationRef = useRef<symbol | null>(null);
+  const [isPracticingSyllables, setIsPracticingSyllables] = useState(false);
+  const syllableTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [phoneticResult, setPhoneticResult] = useState<{
+    word: string;
+    phonetic: string;
+    syllables: string;
+    pronunciation: string;
+  } | null>(null);
 
   useEffect(() => {
   const stopSpeech = () => {
+    pronunciationRef.current = null;
+    if (syllableTimerRef.current !== null) {
+      clearTimeout(syllableTimerRef.current);
+      syllableTimerRef.current = null;
+    }
+    setIsPracticingSyllables(false);
+    setIsPronouncing(false);
     void Speech.stop().catch(console.error);
     setIsSpeaking(false);
   };
@@ -72,6 +128,11 @@ export default function ReadingScreen() {
   }
 
   return () => {
+    pronunciationRef.current = null;
+    if (syllableTimerRef.current !== null) {
+      clearTimeout(syllableTimerRef.current);
+      syllableTimerRef.current = null;
+    }
     subscription.remove();
 
     if (Platform.OS === "web") {
@@ -120,9 +181,9 @@ export default function ReadingScreen() {
       const result = await DocumentPicker.getDocumentAsync({
         type: [
           "application/pdf",
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "application/msword",
           "text/plain",
+          "application/msword",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           "image/*",
         ],
         copyToCacheDirectory: true,
@@ -131,6 +192,20 @@ export default function ReadingScreen() {
 
       if (result.canceled || !result.assets?.length) return;
       const file = result.assets[0];
+
+      if (!isAllowedFile(file.name, file.mimeType)) {
+        setUploadError(getLabel("Please select a PDF, TXT, DOC/DOCX, or image file.", "PDF, TXT, DOC/DOCX அல்லது படக் கோப்பைத் தேர்ந்தெடுக்கவும்.", "PDF, TXT, DOC/DOCX හෝ පින්තූර ගොනුවක් තෝරන්න."));
+        Alert.alert(
+          getLabel("Unsupported file", "ஆதரிக்கப்படாத கோப்பு", "සහාය නොදක්වන ගොනුවක්"),
+          getLabel(
+            "Please select a PDF, TXT, DOC/DOCX, or image file.",
+            "PDF, TXT, DOC/DOCX அல்லது படக் கோப்பைத் தேர்ந்தெடுக்கவும்.",
+            "PDF, TXT, DOC/DOCX හෝ පින්තූර ගොනුවක් තෝරන්න."
+          )
+        );
+        return;
+      }
+
       const maxBytes = 10 * 1024 * 1024;
       if (file.size && file.size > maxBytes) {
         setUploadError(
@@ -144,62 +219,112 @@ export default function ReadingScreen() {
         return;
       }
 
-     setIsExtracting(true);
+      const token = await AsyncStorage.getItem("authToken");
+      if (!token) {
+        throw new Error("Please login again.");
+      }
 
-const token = await AsyncStorage.getItem("authToken");
+      setIsExtracting(true);
+      await Speech.stop();
+      setIsSpeaking(false);
 
-if (!token) {
-  throw new Error("Please login again.");
-}
+      const safeName = file.name || "reading-upload.txt";
+      const safeType =
+        file.mimeType ||
+        (safeName.toLowerCase().endsWith(".pdf")
+          ? "application/pdf"
+          : safeName.toLowerCase().endsWith(".docx")
+            ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            : safeName.toLowerCase().endsWith(".txt")
+              ? "text/plain"
+              : "application/octet-stream");
 
-const formData = new FormData();
+      const formData = new FormData();
 
-  if (Platform.OS === "web") {
-    const webFile =
-      file.file || (await (await fetch(file.uri)).blob());
+      if (Platform.OS === "web") {
+        const assetWithFile = file as DocumentPicker.DocumentPickerAsset & { file?: File };
+        if (assetWithFile.file) {
+          formData.append("file", assetWithFile.file, safeName);
+        } else {
+          const blobRes = await fetch(file.uri);
+          const blob = await blobRes.blob();
+          formData.append("file", blob, safeName);
+        }
+      } else {
+        const normalizedUri =
+          file.uri.startsWith("file://") || file.uri.startsWith("content://")
+            ? file.uri
+            : `file://${file.uri}`;
 
-    formData.append("file", webFile, file.name);
-  } else {
-    formData.append("file", {
-      uri: file.uri,
-      name: file.name,
-      type: file.mimeType || "application/octet-stream",
-    } as any);
-  }
+        formData.append("file", {
+          uri: normalizedUri,
+          name: safeName,
+          type: safeType,
+        } as any);
+      }
 
-  const response = await fetch(
-    `${API_BASE_URL}/api/text-extraction/extract`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: formData,
-    }
-  );
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Text extraction failed.");
-      const extracted = typeof data.text === "string" ? data.text.trim() : "";
+      const response = await fetch(`${API_BASE_URL}/api/text-extraction/extract`, {
+        method: "POST",
+        body: formData,
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      const rawBody = await response.text();
+      let data: any = {};
+      try {
+        data = rawBody ? JSON.parse(rawBody) : {};
+      } catch {
+        throw new Error(`Server returned non-JSON (${response.status})`);
+      }
+
+      if (!response.ok) {
+        throw new Error(data.message || `Text extraction failed (${response.status})`);
+      }
+
+      const extracted =
+        typeof data.text === "string"
+          ? data.text.replace(/\r\n/g, "\n").trim()
+          : "";
+
       if (!extracted) {
+        setUploadError(getLabel("No readable text found. Try a document containing selectable text or a clearer image.", "வாசிக்கக்கூடிய உரை கிடைக்கவில்லை. தெளிவான படத்தை அல்லது உரை உள்ள ஆவணத்தை முயற்சிக்கவும்.", "කියවිය හැකි පාඨයක් හමු වුණේ නැහැ. පැහැදිලි පින්තූරයක් හෝ පාඨය ඇති ලේඛනයක් උත්සාහ කරන්න."));
         Alert.alert(
           getLabel("No text found", "உரை கிடைக்கவில்லை", "පාඨයක් හමු වුණේ නැහැ"),
-          getLabel("Try a clearer image or a document that contains selectable text.", "தெளிவான படத்தை அல்லது உரை உள்ள ஆவணத்தை முயற்சிக்கவும்.", "වඩා පැහැදිලි පින්තූරයක් හෝ text තිබෙන ලේඛනයක් උත්සාහ කරන්න.")
+          getLabel(
+            "Try a clearer image or a document that contains selectable text.",
+            "தெளிவான படத்தை அல்லது உரை உள்ள ஆவணத்தை முயற்சிக்கவும்.",
+            "වඩා පැහැදිලි පින්තූරයක් හෝ text තිබෙන ලේඛනයක් උත්සාහ කරන්න."
+          )
         );
         return;
       }
+
       setUploadedText(extracted);
       setPastedText("");
-      setSelectedFileName(file.name || "Uploaded file");
+      setSelectedFileName(safeName);
+      setUploadedMeta({
+        name: safeName,
+        sizeKB: file.size ? Math.max(1, Math.round(file.size / 1024)) : 0,
+        chars: extracted.length,
+      });
+
       Alert.alert(
-        getLabel("Text ready", "உரை தயார்", "පාඨය සූදානම්"),
-        getLabel("The extracted text is ready to read aloud.", "பெறப்பட்ட உரையை இப்போது சத்தமாக வாசிக்கலாம்.", "ලබාගත් පාඨය දැන් ශබ්දයෙන් කියවිය හැකිය.")
+        getLabel("Uploaded & ready", "பதிவேற்றப்பட்டது", "Upload වුණා & සූදානම්"),
+        `${safeName} (${extracted.length} chars)`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       setUploadError(message);
       Alert.alert(
         getLabel("Could not read file", "கோப்பைப் படிக்க முடியவில்லை", "ගොනුව කියවිය නොහැක"),
-        `${message}\n\n${getLabel("Check that the backend is running and EXPO_PUBLIC_API_URL is correct.", "Backend இயங்குகிறதா மற்றும் EXPO_PUBLIC_API_URL சரியா என்பதைச் சரிபார்க்கவும்.", "Backend එක ක්‍රියාත්මකද සහ EXPO_PUBLIC_API_URL නිවැරදිද පරීක්ෂා කරන්න.")}`
+        `${message}\n\n${getLabel(
+          "Check backend /api/text-extraction/extract and EXPO_PUBLIC_API_URL.",
+          "Backend மற்றும் EXPO_PUBLIC_API_URL சரிபார்க்கவும்.",
+          "Backend route එක සහ EXPO_PUBLIC_API_URL පරීක්ෂා කරන්න."
+        )}`
       );
     } finally {
       setIsExtracting(false);
@@ -244,24 +369,30 @@ const formData = new FormData();
       return;
     }
 
+    const desiredLang = getSpeechLanguage();
+    let chosenLang = desiredLang;
+
+    try {
+      const voices = await Speech.getAvailableVoicesAsync();
+      const hasLang = voices.some((v) =>
+        v.language?.toLowerCase().startsWith(desiredLang.slice(0, 2).toLowerCase())
+      );
+      if (!hasLang) {
+        chosenLang = "en-US";
+      }
+    } catch {
+      chosenLang = desiredLang;
+    }
+
     setIsSpeaking(true);
 
     Speech.speak(text, {
-      language: getSpeechLanguage(),
+      language: chosenLang,
       rate: speechSpeed,
       pitch: 1.0,
-
-      onDone: () => {
-        setIsSpeaking(false);
-      },
-
-      onStopped: () => {
-        setIsSpeaking(false);
-      },
-
-      onError: () => {
-        setIsSpeaking(false);
-      },
+      onDone: () => setIsSpeaking(false),
+      onStopped: () => setIsSpeaking(false),
+      onError: () => setIsSpeaking(false),
     });
   };
 
@@ -364,6 +495,182 @@ const formData = new FormData();
     }
   };
 
+  // Phonetic assistance uses the existing protected backend API.
+  const handleGeneratePhonetic = async () => {
+    const word = phoneticWord.trim();
+
+    setPhoneticError("");
+    setPhoneticResult(null);
+
+    if (!word || /\s/.test(word) || word.length > 100) {
+      setPhoneticError("Please enter a single word.");
+      return;
+    }
+
+    try {
+      setPhoneticLoading(true);
+
+      const token = await AsyncStorage.getItem("authToken");
+
+      if (!token) {
+        throw new Error("Please login again.");
+      }
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/phonetic/generate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ word }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Phonetic assistance failed.");
+      }
+
+      const result = data.result;
+
+      if (
+        !result ||
+        typeof result.word !== "string" ||
+        typeof result.phonetic !== "string" ||
+        typeof result.syllables !== "string" ||
+        typeof result.pronunciation !== "string"
+      ) {
+        throw new Error("Invalid pronunciation result.");
+      }
+
+      setPhoneticResult(result);
+    } catch (error) {
+      setPhoneticError(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong."
+      );
+    } finally {
+      setPhoneticLoading(false);
+    }
+  };
+
+  const closePhonetic = () => {
+    pronunciationRef.current = null;
+    if (syllableTimerRef.current !== null) {
+      clearTimeout(syllableTimerRef.current);
+      syllableTimerRef.current = null;
+    }
+    setIsPracticingSyllables(false);
+    setIsPronouncing(false);
+    void Speech.stop().catch(console.error);
+    setPhoneticVisible(false);
+  };
+
+  // Practice the AI-provided easy pronunciation one syllable at a time.
+  const handlePracticeSyllables = () => {
+    if (!phoneticResult || pronunciationRef.current) return;
+
+    const guide = phoneticResult.pronunciation.trim();
+    const writtenParts = phoneticResult.syllables
+      .split(/\s*[-–—·•|.]\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    let parts = guide
+      .split(/\s*[-–—·•|.]\s*/)
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean);
+
+    // Some AI responses use spaces rather than hyphens.
+    if (parts.length === 1 && writtenParts.length > 1) {
+      const spacedParts = guide.toLowerCase().split(/\s+/).filter(Boolean);
+      if (spacedParts.length === writtenParts.length) {
+        parts = spacedParts;
+      } else {
+        setPhoneticError(
+          "A separated pronunciation guide is unavailable. Please generate the word again."
+        );
+        return;
+      }
+    }
+
+    if (!parts.length) {
+      setPhoneticError("No syllable pronunciation guide is available.");
+      return;
+    }
+
+    const playback = Symbol("syllable-practice");
+    pronunciationRef.current = playback;
+    setIsPronouncing(true);
+    setIsPracticingSyllables(true);
+    setPhoneticError("");
+
+    let index = 0;
+
+    const finish = () => {
+      if (pronunciationRef.current !== playback) return;
+
+      pronunciationRef.current = null;
+
+      if (syllableTimerRef.current !== null) {
+        clearTimeout(syllableTimerRef.current);
+        syllableTimerRef.current = null;
+      }
+
+      setIsPracticingSyllables(false);
+      setIsPronouncing(false);
+    };
+
+    const speakNextSyllable = () => {
+      syllableTimerRef.current = null;
+
+      if (pronunciationRef.current !== playback) return;
+
+      if (index >= parts.length) {
+        finish();
+        return;
+      }
+
+      try {
+        Speech.speak(parts[index], {
+          language: "en-US",
+          rate: 0.7,
+          pitch: 1.0,
+          onDone: () => {
+            if (pronunciationRef.current !== playback) return;
+
+            index++;
+
+            if (index >= parts.length) {
+              finish();
+              return;
+            }
+
+            syllableTimerRef.current = setTimeout(speakNextSyllable, 500);
+          },
+          onStopped: finish,
+          onError: (error) => {
+            if (pronunciationRef.current !== playback) return;
+            console.error("Syllable pronunciation error:", error);
+            setPhoneticError("Could not pronounce the syllable.");
+            finish();
+          },
+        });
+      } catch (error) {
+        if (pronunciationRef.current !== playback) return;
+        console.error("Syllable pronunciation error:", error);
+        setPhoneticError("Could not pronounce the syllable.");
+        finish();
+      }
+    };
+
+    speakNextSyllable();
+  };
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -463,16 +770,21 @@ const formData = new FormData();
               {uploadError}
             </Text>
           )}
-          {selectedFileName ? (
-            <View style={{ marginTop: 8 }}>
-              <Text style={styles.fileName}>
-                {selectedFileName}
+          {uploadedMeta ? (
+            <View style={styles.uploadedBadge}>
+              <Text style={styles.uploadedBadgeTitle}>
+                ✅ {getLabel("Uploaded & Ready", "பதிவேற்றப்பட்டது", "Upload වුණා")}
               </Text>
-
+              <Text style={styles.uploadedBadgeMeta}>
+                {uploadedMeta.name}
+                {uploadedMeta.sizeKB ? ` • ${uploadedMeta.sizeKB} KB` : ""} • {uploadedMeta.chars} chars
+              </Text>
               <TouchableOpacity
                 style={styles.clearTextButton}
                 onPress={() => {
                   setUploadedText("");
+                  setUploadedMeta(null);
+                  setUploadError("");
                   setSelectedFileName("");
                   setPastedText("");
                   setSummaryText("");
@@ -500,6 +812,8 @@ const formData = new FormData();
               if (value.trim()) {
                 setUploadedText("");
                 setSelectedFileName("");
+                setUploadedMeta(null);
+                setUploadError("");
               }
             }}
             placeholder={getLabel("Paste your paragraph here...", "உங்கள் பத்தியை இங்கே ஒட்டவும்...", "ඔබගේ ජේදය මෙතැන paste කරන්න...")}
@@ -518,6 +832,7 @@ const formData = new FormData();
                 setSummaryText("");
                 Speech.stop();
                 setIsSpeaking(false);
+                setUploadedMeta(null);
               }}
             >
               <Text style={styles.clearTextButtonText}>{getLabel("Clear uploaded/pasted text", "பதிவேற்றிய/ஒட்டிய உரையை அழிக்கவும்", "upload/paste කළ පාඨය ඉවත් කරන්න")}</Text>
@@ -531,11 +846,11 @@ const formData = new FormData();
           <View style={styles.lessonHeader}>
             <View style={styles.lessonBadge}>
               <Text style={styles.lessonBadgeText}>
-                {getLabel(
-                  "Lesson 01",
-                  "பாடம் 01",
-                  "පාඩම 01"
-                )}
+                {uploadedMeta
+                  ? getLabel("Uploaded File", "பதிவேற்றிய கோப்பு", "Upload කළ ගොනුව")
+                  : pastedText.trim()
+                  ? getLabel("Pasted Text", "ஒட்டிய உரை", "Paste කළ පාඨය")
+                  : getLabel("Lesson 01", "பாடம் 01", "පාඩම 01")}
               </Text>
             </View>
 
@@ -687,6 +1002,12 @@ const formData = new FormData();
           <TouchableOpacity
             style={styles.phoneticButton}
             activeOpacity={0.8}
+            onPress={() => {
+              void Speech.stop().catch(console.error);
+              setIsSpeaking(false);
+              setPhoneticVisible(true);
+            }}
+            accessibilityRole="button"
           >
             <Text style={styles.phoneticIcon}>
               🗣️
@@ -988,6 +1309,183 @@ const formData = new FormData();
           </View>
         </View>
       </Modal>
+
+      {/* Phonetic Assistance Modal */}
+      <Modal
+        visible={phoneticVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closePhonetic}
+      >
+        <View style={styles.settingsOverlay}>
+          <View style={styles.settingsPanel} accessibilityViewIsModal>
+            <Text style={styles.settingsTitle}>
+              Phonetic Assistance
+            </Text>
+
+            <ScrollView
+              style={styles.settingsScroll}
+              contentContainerStyle={styles.settingsScrollContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.controlTitle}>
+                Enter an English word
+              </Text>
+
+              <TextInput
+                style={[
+                  styles.pasteInput,
+                  {
+                    minHeight: 48,
+                    maxHeight: 60,
+                    marginTop: 10,
+                    marginBottom: 15,
+                    fontSize: 18,
+                  },
+                ]}
+                value={phoneticWord}
+                onChangeText={(value) => {
+                  setPhoneticWord(value);
+                  setPhoneticResult(null);
+                  setPhoneticError("");
+                }}
+                placeholder="Example: beautiful"
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                editable={!phoneticLoading && !isPronouncing}
+                maxLength={100}
+                accessibilityLabel="English word"
+              />
+
+              <TouchableOpacity
+                style={[
+                  styles.readButton,
+                  phoneticLoading && { opacity: 0.6 },
+                ]}
+                onPress={handleGeneratePhonetic}
+                disabled={phoneticLoading || isPronouncing}
+                accessibilityRole="button"
+              >
+                {phoneticLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.readButtonText}>
+                    Generate Pronunciation
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              {phoneticError !== "" && (
+                <Text
+                  style={{
+                    color: "#B42318",
+                    backgroundColor: "#FEE2E2",
+                    padding: 12,
+                    borderRadius: 10,
+                    marginBottom: 12,
+                  }}
+                  accessibilityRole="alert"
+                >
+                  {phoneticError}
+                </Text>
+              )}
+
+              {phoneticResult && (
+                <View style={styles.controlCard}>
+                  <Text style={styles.controlTitle}>Word</Text>
+                  <Text style={styles.title}>{phoneticResult.word}</Text>
+
+                  <Text style={styles.controlTitle}>IPA Pronunciation</Text>
+                  <Text style={styles.readingText}>{phoneticResult.phonetic}</Text>
+
+                  <Text style={styles.controlTitle}>Syllables</Text>
+                  <Text style={styles.readingText}>{phoneticResult.syllables}</Text>
+
+                  <Text style={styles.controlTitle}>Easy Pronunciation</Text>
+                  <Text style={styles.readingText}>{phoneticResult.pronunciation}</Text>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.readButton,
+                      isPronouncing && { opacity: 0.6 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: isPronouncing, busy: isPronouncing }}
+                    disabled={isPronouncing}
+                    onPress={() => {
+                      if (!phoneticResult || pronunciationRef.current) return;
+
+                      const playback = Symbol("pronunciation");
+                      pronunciationRef.current = playback;
+                      setIsPronouncing(true);
+                      setPhoneticError("");
+
+                      const finish = () => {
+                        if (pronunciationRef.current !== playback) return;
+                        pronunciationRef.current = null;
+                        setIsPronouncing(false);
+                      };
+
+                      try {
+                        Speech.speak(phoneticResult.word, {
+                          language: "en-US",
+                          rate: 0.7,
+                          pitch: 1.0,
+                          onDone: finish,
+                          onStopped: finish,
+                          onError: (error) => {
+                            if (pronunciationRef.current !== playback) return;
+                            console.error("Pronunciation error:", error);
+                            setPhoneticError("Could not pronounce the word.");
+                            finish();
+                          },
+                        });
+                      } catch (error) {
+                        if (pronunciationRef.current !== playback) return;
+                        console.error("Pronunciation error:", error);
+                        setPhoneticError("Could not pronounce the word.");
+                        finish();
+                      }
+                    }}
+                  >
+                    <Text style={styles.readButtonText}>
+                      {isPronouncing && !isPracticingSyllables
+                        ? "🔊 Pronouncing..."
+                        : "🔊 Pronounce Full Word"}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.readButton,
+                      { backgroundColor: "#EAF0FF" },
+                      isPronouncing && { opacity: 0.6 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: isPronouncing, busy: isPracticingSyllables }}
+                    disabled={isPronouncing}
+                    onPress={handlePracticeSyllables}
+                  >
+                    <Text style={[styles.readButtonText, { color: "#3157A4" }]}>
+                      {isPracticingSyllables
+                        ? "🔊 Practicing Syllables..."
+                        : "🔊 Practice Syllables"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.settingsDoneButton}
+              onPress={closePhonetic}
+              accessibilityRole="button"
+            >
+              <Text style={styles.readButtonText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1147,6 +1645,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#3157A4",
     marginTop: 4,
+  },
+  uploadedBadge: {
+    backgroundColor: "#ECFDF3",
+    borderWidth: 1,
+    borderColor: "#A6F4C5",
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 8,
+  },
+  uploadedBadgeTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#067647",
+  },
+  uploadedBadgeMeta: {
+    fontSize: 12,
+    color: "#065F46",
+    marginTop: 2,
   },
   orText: {
     fontSize: 12,

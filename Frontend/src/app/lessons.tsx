@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useLanguage } from "@/context/LanguageContext";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { API_URL, getAuthHeaders } from "@/constants/api";
 
 export default function LessonsScreen() {
   const router = useRouter();
@@ -25,9 +25,6 @@ export default function LessonsScreen() {
     return english;
   };
 
-  const API_BASE_URL =
-    process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
-
   const [lessons, setLessons] = useState<any[]>([]);
   const [progressRecords, setProgressRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,36 +39,38 @@ export default function LessonsScreen() {
       setLoading(true);
       setError("");
 
-      const token = await AsyncStorage.getItem("authToken");
-
-      if (!token) {
-        throw new Error("Please login again.");
-      }
-
-      const headers = {
-        Authorization: `Bearer ${token}`,
-      };
+      const headers = await getAuthHeaders();
 
       const [lessonsResponse, progressResponse] = await Promise.all([
-        fetch(`${API_BASE_URL}/lessons`, { headers }),
-        fetch(`${API_BASE_URL}/progress`, { headers }),
+        fetch(`${API_URL}/lessons`, { headers }),
+        fetch(`${API_URL}/progress`, { headers }),
       ]);
 
-      if (!lessonsResponse.ok || !progressResponse.ok) {
-        throw new Error("Failed to load learning data.");
+      if (!lessonsResponse.ok) {
+        const errText = await lessonsResponse.text();
+        throw new Error(
+          `Lessons API (${lessonsResponse.status}): ${errText || "Failed"}`
+        );
       }
 
       const lessonsData = await lessonsResponse.json();
-      const progressData = await progressResponse.json();
+      const lessonList = Array.isArray(lessonsData)
+        ? lessonsData
+        : lessonsData.lessons || lessonsData.data || [];
+      setLessons(lessonList);
 
-      setLessons(
-        Array.isArray(lessonsData)
-          ? lessonsData
-          : lessonsData.lessons || []
-      );
-
-      setProgressRecords(progressData.progress || []);
+      if (progressResponse.ok) {
+        const progressData = await progressResponse.json();
+        setProgressRecords(
+          Array.isArray(progressData)
+            ? progressData
+            : progressData.progress || progressData.data || []
+        );
+      } else {
+        setProgressRecords([]);
+      }
     } catch (err: any) {
+      console.log("Lessons fetch error:", err);
       setError(err.message || "Something went wrong.");
     } finally {
       setLoading(false);
@@ -79,9 +78,11 @@ export default function LessonsScreen() {
   };
 
   const getLessonStatus = (lessonId: string) => {
-    const record = progressRecords.find(
-      (p) => p.lesson?._id === lessonId && p.completed === true
-    );
+    const record = progressRecords.find((p) => {
+      const recordLessonId =
+        typeof p.lesson === "string" ? p.lesson : p.lesson?._id;
+      return recordLessonId === lessonId && p.completed === true;
+    });
 
     return record ? "completed" : "current";
   };
@@ -128,7 +129,11 @@ export default function LessonsScreen() {
             {getLabel("Lessons", "பாடங்கள்", "පාඩම්")}
           </Text>
           <Text style={styles.headerSubtitle}>
-            {getLabel("Learn at your own pace", "உங்கள் வேகத்தில் கற்றுக்கொள்ளுங்கள்", "ඔබේම වේගයෙන් ඉගෙන ගන්න")}
+            {getLabel(
+              "Learn at your own pace",
+              "உங்கள் வேகத்தில் கற்றுக்கொள்ளுங்கள்",
+              "ඔබේම වේගයෙන් ඉගෙන ගන්න"
+            )}
           </Text>
         </View>
 
@@ -141,7 +146,7 @@ export default function LessonsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-                {loading && (
+        {loading && (
           <View style={{ padding: 30, alignItems: "center" }}>
             <ActivityIndicator size="large" color="#3157A4" />
             <Text style={{ marginTop: 10, color: "#6B7280" }}>
@@ -162,11 +167,16 @@ export default function LessonsScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        )}  
+        )}
+
         {/* Intro */}
         <View style={styles.introSection}>
           <Text style={styles.title}>
-            {getLabel("Your Learning Lessons", "உங்கள் கற்றல் பாடங்கள்", "ඔබේ ඉගෙනුම් පාඩම්")}
+            {getLabel(
+              "Your Learning Lessons",
+              "உங்கள் கற்றல் பாடங்கள்",
+              "ඔබේ ඉගෙනුම් පාඩම්"
+            )}
           </Text>
           <Text style={styles.description}>
             {getLabel(
@@ -182,7 +192,11 @@ export default function LessonsScreen() {
           <View style={styles.progressTop}>
             <View>
               <Text style={styles.progressLabel}>
-                {getLabel("Overall Progress", "மொத்த முன்னேற்றம்", "සමස්ත ප්‍රගතිය")}
+                {getLabel(
+                  "Overall Progress",
+                  "மொத்த முன்னேற்றம்",
+                  "සමස්ත ප්‍රගතිය"
+                )}
               </Text>
               <Text style={styles.progressPercentage}>{overallProgress}%</Text>
             </View>
@@ -191,7 +205,12 @@ export default function LessonsScreen() {
             </View>
           </View>
           <View style={styles.progressBarBackground}>
-            <View style={styles.progressBarFill} />
+            <View
+              style={[
+                styles.progressBarFill,
+                { width: `${overallProgress}%` },
+              ]}
+            />
           </View>
           <Text style={styles.progressText}>
             {getLabel(
@@ -204,8 +223,32 @@ export default function LessonsScreen() {
 
         {/* Section Title */}
         <Text style={styles.sectionTitle}>
-          {getLabel("Available Lessons", "கிடைக்கும் பாடங்கள்", "ලබා ගත හැකි පාඩම්")}
+          {getLabel(
+            "Available Lessons",
+            "கிடைக்கும் பாடங்கள்",
+            "ලබා ගත හැකි පාඩම්"
+          )}
         </Text>
+
+        {/* Empty State */}
+        {!loading && error === "" && lessons.length === 0 && (
+          <View style={styles.lessonCard}>
+            <Text style={styles.lessonTitle}>
+              {getLabel(
+                "No lessons available yet",
+                "இன்னும் பாடங்கள் இல்லை",
+                "තවම පාඩම් නොමැත"
+              )}
+            </Text>
+            <Text style={styles.lessonDescription}>
+              {getLabel(
+                "Add lesson records in the backend database to display them here.",
+                "பாடங்களைக் காட்ட தரவுத்தளத்தில் சேர்க்கவும்.",
+                "පාඩම් පෙන්වීමට backend database එකේ lessons ඇතුළත් කරන්න."
+              )}
+            </Text>
+          </View>
+        )}
 
         {/* Lesson Cards */}
         {!loading &&
@@ -265,9 +308,7 @@ export default function LessonsScreen() {
                   </View>
                 </View>
 
-                <Text style={styles.lessonTitle}>
-                  {lesson.title}
-                </Text>
+                <Text style={styles.lessonTitle}>{lesson.title}</Text>
 
                 <Text style={styles.lessonDescription}>
                   {lesson.description}
@@ -354,7 +395,12 @@ const styles = StyleSheet.create({
   headerIcon: { fontSize: 20 },
   scrollContent: { paddingHorizontal: 20, paddingBottom: 20 },
   introSection: { marginBottom: 20 },
-  title: { fontSize: 27, fontWeight: "800", color: "#1F2937", marginBottom: 7 },
+  title: {
+    fontSize: 27,
+    fontWeight: "800",
+    color: "#1F2937",
+    marginBottom: 7,
+  },
   description: { fontSize: 14, lineHeight: 21, color: "#6B7280" },
   progressCard: {
     backgroundColor: "#3157A4",
@@ -368,7 +414,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 15,
   },
-  progressLabel: { fontSize: 13, color: "#DCE6FF", fontWeight: "600", marginBottom: 4 },
+  progressLabel: {
+    fontSize: 13,
+    color: "#DCE6FF",
+    fontWeight: "600",
+    marginBottom: 4,
+  },
   progressPercentage: { fontSize: 28, color: "#FFFFFF", fontWeight: "800" },
   progressIconContainer: {
     width: 48,
@@ -387,12 +438,17 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   progressBarFill: {
-  height: "100%",
-  backgroundColor: "#FFFFFF",
-  borderRadius: 10,
-},
+    height: "100%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+  },
   progressText: { fontSize: 12, color: "#EAF0FF", lineHeight: 18 },
-  sectionTitle: { fontSize: 19, fontWeight: "800", color: "#1F2937", marginBottom: 13 },
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    color: "#1F2937",
+    marginBottom: 13,
+  },
   lessonCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 19,
@@ -417,8 +473,18 @@ const styles = StyleSheet.create({
   lockedIconContainer: { backgroundColor: "#F3F4F6" },
   lessonIcon: { fontSize: 22 },
   lessonNumberContainer: { flex: 1 },
-  lessonNumber: { fontSize: 12, color: "#6B7280", fontWeight: "700", marginBottom: 5 },
-  statusBadge: { alignSelf: "flex-start", paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  lessonNumber: {
+    fontSize: 12,
+    color: "#6B7280",
+    fontWeight: "700",
+    marginBottom: 5,
+  },
+  statusBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
   completedBadge: { backgroundColor: "#E8F7EE" },
   currentBadge: { backgroundColor: "#EAF0FF" },
   lockedBadge: { backgroundColor: "#F1F2F4" },
@@ -426,8 +492,18 @@ const styles = StyleSheet.create({
   completedStatusText: { color: "#2D7A4B" },
   currentStatusText: { color: "#3157A4" },
   lockedStatusText: { color: "#6B7280" },
-  lessonTitle: { fontSize: 18, fontWeight: "800", color: "#1F2937", marginBottom: 7 },
-  lessonDescription: { fontSize: 13, lineHeight: 19, color: "#6B7280", marginBottom: 15 },
+  lessonTitle: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#1F2937",
+    marginBottom: 7,
+  },
+  lessonDescription: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: "#6B7280",
+    marginBottom: 15,
+  },
   lessonProgressSection: { marginBottom: 15 },
   lessonProgressHeader: {
     flexDirection: "row",
@@ -437,8 +513,17 @@ const styles = StyleSheet.create({
   },
   lessonProgressLabel: { fontSize: 11, color: "#6B7280", fontWeight: "600" },
   lessonProgressValue: { fontSize: 11, color: "#3157A4", fontWeight: "800" },
-  lessonProgressBackground: { height: 6, backgroundColor: "#EEF1F5", borderRadius: 10, overflow: "hidden" },
-  lessonProgressFill: { height: "100%", backgroundColor: "#3157A4", borderRadius: 10 },
+  lessonProgressBackground: {
+    height: 6,
+    backgroundColor: "#EEF1F5",
+    borderRadius: 10,
+    overflow: "hidden",
+  },
+  lessonProgressFill: {
+    height: "100%",
+    backgroundColor: "#3157A4",
+    borderRadius: 10,
+  },
   lessonButton: {
     backgroundColor: "#3157A4",
     borderRadius: 12,

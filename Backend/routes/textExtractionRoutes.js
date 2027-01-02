@@ -11,9 +11,22 @@ const upload = multer({
 router.post("/extract", (req, res, next) => {
   upload.single("file")(req, res, (error) => {
     if (error) {
+      console.error("Multer upload error:", error);
       const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
-      return res.status(status).json({ message: error.code === "LIMIT_FILE_SIZE" ? "File is too large. Maximum size is 10 MB." : "Could not upload file." });
+      return res.status(status).json({
+        message:
+          error.code === "LIMIT_FILE_SIZE"
+            ? "File is too large. Maximum size is 10 MB."
+            : error.message || "Could not upload file.",
+      });
     }
+
+    if (!req.file) {
+      return res.status(400).json({
+        message: "No file received. Expected multipart field name 'file'.",
+      });
+    }
+
     next();
   });
 }, extractText);

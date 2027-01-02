@@ -1,12 +1,14 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-
-// Use a real model name
-const MODEL_NAME = "gemini-3.5-flash-lite";
+const MODEL_NAME = process.env.GEMINI_MODEL || "GEMINI_MODEL=gemini-3.5-flash-lite";
 
 async function generateText(prompt) {
   try {
+    if (!process.env.GEMINI_API_KEY) {
+      throw new Error("GEMINI_API_KEY is missing");
+    }
+
     const model = genAI.getGenerativeModel({ model: MODEL_NAME });
     const result = await model.generateContent(prompt);
     return result.response.text();
@@ -14,6 +16,24 @@ async function generateText(prompt) {
     console.error("Gemini Error:", error);
     throw error;
   }
+}
+
+function parseJsonArray(rawText) {
+  let cleaned = String(rawText || "")
+    .replace(/```json|```/g, "")
+    .trim();
+
+  const start = cleaned.indexOf("[");
+  const end = cleaned.lastIndexOf("]");
+  if (start !== -1 && end !== -1) {
+    cleaned = cleaned.slice(start, end + 1);
+  }
+
+  const parsed = JSON.parse(cleaned);
+  if (!Array.isArray(parsed)) {
+    throw new Error("Model did not return a JSON array");
+  }
+  return parsed;
 }
 
 const simplifyText = async (text) => {
@@ -58,8 +78,7 @@ ${text}
 `;
 
   const output = await generateText(prompt);
-  const cleaned = output.replace(/```json|```/g, "").trim();
-  return JSON.parse(cleaned);
+  return parseJsonArray(output);
 };
 
 const generateSummary = async (text) => {
@@ -85,6 +104,7 @@ ${text}
 };
 
 module.exports = {
+  generateText,
   simplifyText,
   generateExercises,
   generateSummary,
